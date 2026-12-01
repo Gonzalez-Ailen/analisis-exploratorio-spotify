@@ -12,7 +12,7 @@ informe.Rmd: código y análisis
 informe.pdf: informe final
 Datos
 
-La base proviene de Kaggle: [pegá acá el link]. Para ejecutar el código, descargá el archivo y guardalo en la misma carpeta que el .Rmd.
+La base proviene de Kaggle: [https://www.kaggle.com/datasets/nelgiriyewithana/top-spotify-songs-2023]. Para ejecutar el código, descargá el archivo y guardalo en la misma carpeta que el .Rmd.
 
 Herramientas
 
