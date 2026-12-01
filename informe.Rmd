@@ -1,0 +1,891 @@
+---
+title: "Análisis exploratorio de las canciones más escuchadas de Spotify"
+subtitle: "Introducción a la Ciencia de Datos – Trabajo Práctico Final 2026"
+author: "Ailen Gonzalez"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+lang: es
+output:
+  pdf_document:
+    latex_engine: xelatex
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    includes:
+      in_header: preamble.tex
+---
+```{r setup, include=FALSE}
+#para abrir el pdf browseURL("informe.pdf")
+
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+
+# Numeración automática de tablas y figuras (formato sección.orden, p. ej. Figura 5.3).
+# num() asigna el número al crear la tabla o el gráfico; ref() lo recupera para citarlo.
+# Si se saca o se agrega una tabla/figura, los números se reacomodan solos.
+reg_num <- new.env()
+reg_num$cont <- list()
+reg_num$ref  <- list()
+num <- function(tipo, sec, id) {
+  k <- paste(tipo, sec)
+  n <- if (is.null(reg_num$cont[[k]])) 1 else reg_num$cont[[k]] + 1
+  reg_num$cont[[k]] <- n
+  reg_num$ref[[id]] <- paste0(tipo, " ", sec, ".", n)
+  reg_num$ref[[id]]
+}
+ref <- function(id) {
+  r <- reg_num$ref[[id]]
+  if (is.null(r)) stop("Referencia inexistente (o anterior a su definición): ", id)
+  r
+}
+```
+
+# Introducción
+
+Este trabajo analiza una base de datos de 953 canciones de Spotify, donde cada fila es una canción. La base reúne información sobre su popularidad (reproducciones, presencia en playlists y en rankings) y sobre sus características musicales (tempo, tonalidad, modo, bailabilidad, energía y valencia), con años de lanzamiento entre 1930 y 2023. Fuente: Elgiriyewithana, N. (2023). *Most Streamed Spotify Songs 2023*. Kaggle. <https://www.kaggle.com/datasets/nelgiriyewithana/top-spotify-songs-2023>
+
+**Objetivo general**
+
+Con esta base de datos se busca identificar qué características de una canción (presencia en playlists, atributos de audio, modo, cantidad de artistas y año de lanzamiento) se asocian con una mayor cantidad de reproducciones en Spotify. Además, se busca explorar la relación entre la tonalidad y el modo. En particular:
+
+- Se busca analizar si las canciones que aparecen en más playlists acumulan más reproducciones, y si las reproducciones se relacionan con los atributos de audio, el año de lanzamiento y la cantidad de artistas.
+- Se busca analizar si existe relación entre la tonalidad y el modo de una canción.
+- Se busca analizar si las reproducciones son distintas entre las canciones en modo mayor y en modo menor.
+- Se busca identificar las canciones y los artistas más escuchados de la base, y ver si se ajustan a lo observado en el resto del análisis.
+
+```{r lectura, include=FALSE}
+if (!requireNamespace("readxl", quietly = TRUE)) install.packages("readxl")
+library(readxl)
+
+datos <- read_excel("Spotify Most Streamed Songs.xlsx")
+```
+
+# Selección de variables
+
+La base original tiene 24 variables, y no todas hacen falta para cumplir el objetivo general del trabajo. Por eso se conservaron 15, las que se relacionan directamente con las preguntas planteadas: las reproducciones (variable central), las medidas de popularidad, las características musicales, el modo, la tonalidad, la cantidad de artistas y el año de lanzamiento, junto con el nombre de la canción y de los artistas para identificar cada observación. Las otras 9 se descartaron.
+
+**`r num("Tabla", 2, "t_variables")`.** Variables conservadas para el análisis
+
+| Variable | Descripción | Tipo | Motivo de la elección |
+|---|---|---|---|
+| `cancion` | Nombre de la canción | Cualitativa nominal | Identifica cada observación |
+| `artistas` | Artista o artistas que la interpretan | Cualitativa nominal | Identifica a los intérpretes |
+| `cant_artistas` | Cantidad de artistas | Cuantitativa discreta | Permite comparar canciones en solitario y colaboraciones |
+| `anio_lanzamiento` | Año de lanzamiento | Cuantitativa discreta | Permite ubicar la época de la canción |
+| `playlists_spotify` | Cantidad de playlists de Spotify en las que aparece | Cuantitativa discreta | Medida de popularidad, asociada a las reproducciones |
+| `charts_spotify` | Presencia en los rankings (charts) de Spotify | Cuantitativa discreta | Medida de popularidad |
+| `reproducciones` | Reproducciones totales en Spotify | Cuantitativa discreta | Variable central del estudio |
+| `playlists_apple` | Cantidad de playlists de Apple Music | Cuantitativa discreta | Presencia en otra plataforma |
+| `playlists_deezer` | Cantidad de playlists de Deezer | Cuantitativa discreta | Presencia en otra plataforma |
+| `bpm` | Tempo, en pulsos por minuto | Cuantitativa continua | Característica musical |
+| `tonalidad` | Tonalidad musical (11 categorías) | Cualitativa nominal | Variable cualitativa para el análisis cuali–cuali |
+| `modo` | Modo de la canción (mayor o menor) | Cualitativa nominal dicotómica | Variable cualitativa para los análisis cuali–cuali y cuali–cuanti |
+| `bailabilidad` | Qué tan adecuada es la canción para bailar (0 a 100) | Cuantitativa continua | Característica musical |
+| `valencia` | Positividad musical de la canción (0 a 100) | Cuantitativa continua | Característica musical |
+| `energia` | Intensidad y actividad de la canción (0 a 100) | Cuantitativa continua | Característica musical |
+| `nivel_reproducciones` | Nivel de reproducciones (Bajo, Medio, Alto), creada a partir de `reproducciones` | Cualitativa ordinal (variable sintética) | Aporta una variable con orden, definida con los cuartiles de `reproducciones` |
+
+`charts_spotify`, `playlists_apple` y `playlists_deezer` se conservan como medidas adicionales de popularidad y solo se usan en la detección de valores extremos. Las variables de playlists miden en cuántas playlists aparece cada canción, no la cantidad de usuarios de cada plataforma, y la base está concentrada hacia Spotify.
+
+Las 9 variables eliminadas se descartaron por motivos distintos. `released_month` y `released_day` no hacían falta, porque para ubicar la época de cada canción alcanza con el año de lanzamiento. `in_apple_charts` se eliminó porque repite la información de `charts_spotify`, que ya se conservó. `in_deezer_charts` e `instrumentalness_%` casi no varían, ya que tienen 59% y 91% de ceros respectivamente, y por eso prácticamente no permiten distinguir una canción de otra. Algo parecido ocurre con `in_shazam_charts`, que además de tener 36% de ceros presenta 50 valores faltantes. Por último, `liveness_%`, `speechiness_%` y `acousticness_%` se dejaron de lado porque no son necesarias para el objetivo: las características musicales se analizan con el tempo, la bailabilidad, la energía y la valencia.
+
+```{r seleccion}
+datos_nuevos <- datos[, !(names(datos) %in% c(
+  "released_month",
+  "released_day",
+  "in_apple_charts",
+  "in_deezer_charts",
+  "in_shazam_charts",
+  "acousticness_%",
+  "instrumentalness_%",
+  "liveness_%",
+  "speechiness_%"
+))]
+
+names(datos_nuevos) <- c(
+  "cancion", "artistas", "cant_artistas", "anio_lanzamiento",
+  "playlists_spotify", "charts_spotify", "reproducciones",
+  "playlists_apple", "playlists_deezer", "bpm",
+  "tonalidad", "modo", "bailabilidad", "valencia", "energia"
+)
+```
+
+# Limpieza de datos
+
+Se revisaron valores faltantes, inconsistencias y registros duplicados. La limpieza se hizo sobre una copia (`datos_limpio`), para conservar la base seleccionada (`datos_nuevos`).
+
+## Valores faltantes
+
+**`r num("Tabla", 3, "t_faltantes")`.** Variables con valores faltantes
+
+```{r faltantes}
+faltantes <- data.frame(
+  variable   = names(datos_nuevos),
+  cantidad   = colSums(is.na(datos_nuevos)),
+  porcentaje = round(colMeans(is.na(datos_nuevos)) * 100, 1),
+  row.names  = NULL
+)
+knitr::kable(faltantes[faltantes$cantidad > 0, ])
+```
+
+Solo `tonalidad` tiene faltantes: 95 de 953 registros (10,0%). **No se imputaron ni se eliminaron:** reemplazarlos por la categoría más frecuente inventaría datos y distorsionaría la relación con `modo`, y eliminar las 95 filas haría perder información de las demás variables, que están completas. Los análisis que usan `tonalidad` excluyen los faltantes, y se aclara en cada uno.
+
+## Inconsistencias
+
+```{r reproducciones, results='hide'}
+datos_limpio <- datos_nuevos
+
+class(datos_limpio$reproducciones)    
+
+reproducciones_num <- suppressWarnings(as.numeric(datos_limpio$reproducciones))
+fila_rara <- which(is.na(reproducciones_num))
+datos_limpio[fila_rara, c("cancion", "artistas", "anio_lanzamiento")]
+
+datos_limpio$reproducciones <- reproducciones_num
+datos_limpio <- datos_limpio[!is.na(datos_limpio$reproducciones), ]
+nrow(datos_limpio)             # 952
+
+# Registro con reproducciones incompatibles con su popularidad
+datos_limpio[datos_limpio$reproducciones < 10000,
+             c("cancion", "artistas", "reproducciones", "playlists_spotify", "charts_spotify")]
+datos_limpio <- datos_limpio[datos_limpio$reproducciones >= 10000, ]
+nrow(datos_limpio)             # 951
+```
+
+- **`reproducciones` guardada como texto:** al importar la base, la columna `reproducciones` se leyó como texto y no como número. Para encontrar el motivo se intentó convertirla a numérica y se buscó qué valor no se dejaba convertir: era un registro ("Love Grows (Where My Rosemary Goes)", 1970) que tenía un texto en lugar de las reproducciones, y eso afectaba a toda la columna. Se convirtió la variable a numérica y se eliminó ese registro (0,1%), porque el valor real no se puede recuperar.
+- **`reproducciones` incompatible con la popularidad:** se buscaron los registros con una cantidad de reproducciones extremadamente baja y apareció "Que Vuelvas", que figura con 2.762 reproducciones pero está en 763 playlists y 26 rankings. El siguiente valor más bajo de la base es de 1,4 millones, casi 500 veces mayor. Se consideró un error de carga y se eliminó el registro (0,1%).
+
+```{r caracteres, results='hide'}
+raro <- "\u00ef\u00bf\u00bd"
+afectados <- grepl(raro, datos_limpio$cancion) | grepl(raro, datos_limpio$artistas)
+sum(afectados)                                   # 91
+
+n_artistas <- lengths(strsplit(datos_limpio$artistas, ","))
+sum(n_artistas != datos_limpio$cant_artistas)    # 2
+```
+
+- **Caracteres dañados:** se buscaron símbolos como "ï¿½" en los nombres de canciones y artistas, y hay 91 registros (9,6%) afectados. No se corrigieron, porque son variables descriptivas que no entran en cálculos y corregirlas exigiría verificar cada nombre a mano.
+- **`cant_artistas` inconsistente:** se contó cuántos artistas aparecen escritos en cada registro (separados por coma) y se comparó con `cant_artistas`. En 2 registros la cantidad indicada no coincide con los nombres listados ("Cayï¿½ï¿½ La Noche" y "Vampiro"). No se modificaron, porque no se puede verificar cuál de los dos datos es el correcto.
+- **Espacios sobrantes:** `read_excel` los elimina al importar, por lo que no quedaron registros con este problema.
+
+Para revisar los rangos se miró el mínimo y el máximo de cada variable numérica. Los valores son posibles: `bpm` de 65 a 206, `bailabilidad`, `valencia` y `energia` entre 0 y 100, `anio_lanzamiento` de 1930 a 2023, `cant_artistas` de 1 a 8, y sin valores negativos. No hay inconsistencias de este tipo.
+
+## Registros duplicados
+
+Para encontrar los duplicados se hicieron dos revisiones. Primero se buscaron filas completamente iguales, es decir, registros que repitieran el valor de todas las variables a la vez. Después, como una misma canción puede haberse cargado dos veces con datos levemente distintos, se armó una clave que une el nombre de la canción con el de su artista, y se marcaron todos los registros cuya clave aparece más de una vez, tanto el primero como el segundo, para poder verlos juntos y compararlos. Se usó el nombre del artista junto con el de la canción porque hay títulos iguales que pertenecen a artistas distintos, y esos no son duplicados. La siguiente tabla muestra los registros que se encontraron con la segunda revisión, ordenados por nombre de canción.
+
+**`r num("Tabla", 3, "t_duplicadas")`.** Canciones repetidas (misma canción y mismo artista)
+
+```{r duplicados}
+filas_iguales <- sum(duplicated(datos_limpio))
+
+clave <- paste(datos_limpio$cancion, datos_limpio$artistas, sep = " | ")
+dup_todas <- duplicated(clave) | duplicated(clave, fromLast = TRUE)
+repetidas <- datos_limpio[dup_todas, ]
+repetidas <- repetidas[order(repetidas$cancion), ]
+
+knitr::kable(repetidas[, c("cancion", "artistas", "reproducciones",
+                           "playlists_spotify", "tonalidad", "modo")])
+```
+
+No hay registros completamente iguales. Sí hay 4 canciones con el mismo título y el mismo artista que aparecen dos veces (8 registros, en la `r ref("t_duplicadas")`), y no son copias exactas, porque difieren en `reproducciones` y en playlists. Se asumió que son la misma canción registrada más de una vez, y se conservó el registro con más `reproducciones` (si empataban, el de más playlists). Se eliminaron 4 registros (0,4%). Los 6 títulos repetidos con distinto artista (por ejemplo "Flowers" y "Numb") son canciones distintas y se conservaron.
+
+```{r eliminar-duplicados, results='hide'}
+datos_limpio <- datos_limpio[order(-datos_limpio$reproducciones,
+                                   -datos_limpio$playlists_spotify), ]
+datos_limpio <- datos_limpio[!duplicated(datos_limpio[, c("cancion", "artistas")]), ]
+```
+
+# Selección de la muestra
+
+## Población y método de muestreo
+
+La población de estudio son las 947 canciones de la base *Spotify Most Streamed Songs* que quedaron después de la limpieza. Esa lista funciona como marco muestral, porque contiene a todas las canciones de las que se puede sacar la muestra.
+
+Se utilizó un **muestreo probabilístico aleatorio simple, sin reposición**. Se sortearon 300 de las 947 canciones (aproximadamente el 32 % de la base), de modo que todas tuvieron la misma probabilidad de ser elegidas y ninguna pudo ser elegida dos veces. Se eligió este método porque la base no tiene subgrupos que haya que garantizar en la muestra y porque es simple de justificar y de reproducir.
+
+El sorteo se hizo en R con `sample()` y `set.seed(123)`, y la muestra se guardó en un archivo (`muestra_final.rds`) para que todo el informe trabaje siempre con las mismas 300 canciones. Se trabajó con una muestra para tener tablas y gráficos de tamaño manejable. Como la base original reúne canciones muy escuchadas y no es una muestra de todo Spotify, las conclusiones valen para esta base y no para toda la plataforma.
+
+## Representatividad de la muestra
+
+La representatividad de la muestra se buscó a través del diseño del muestreo. Al ser un muestreo aleatorio simple, todas las canciones de la base limpia tuvieron la misma probabilidad de ser elegidas y ninguna fue seleccionada por un criterio propio, por lo que no hay un sesgo de selección sistemático y las medidas de la muestra tienden a coincidir con las de la población.
+
+La siguiente tabla compara la base limpia con la muestra en algunas medidas clave. Su objetivo es justificar que trabajar con la muestra no afecta los resultados del informe: si las medidas son parecidas, las conclusiones que se obtengan con las 300 canciones reflejan bien a la base completa.
+
+**`r num("Tabla", 4, "t_comparacion")`.** Comparación entre la base limpia y la muestra
+
+```{r muestra}
+if (file.exists("muestra_final.rds")) {
+  datos_muestra <- readRDS("muestra_final.rds")    # muestra fija
+  names(datos_muestra)[names(datos_muestra) == "streams"] <- "reproducciones"  # por si se guardó con el nombre anterior
+} else {
+  set.seed(123)
+  datos_muestra <- datos_limpio[sample(nrow(datos_limpio), 300), ]
+  saveRDS(datos_muestra, "muestra_final.rds")      # se guarda la primera vez
+}
+
+# Comparación entre mi base limpia y la muestra para ver diferencias
+comparacion <- data.frame(
+  medida = c("Media de reproducciones", "Mediana de reproducciones", "Media de bpm",
+             "% de modo Major", "% de tonalidad faltante"),
+  base_limpia = c(mean(datos_limpio$reproducciones), median(datos_limpio$reproducciones),
+                  mean(datos_limpio$bpm),
+                  mean(datos_limpio$modo == "Major") * 100,
+                  mean(is.na(datos_limpio$tonalidad)) * 100),
+  muestra = c(mean(datos_muestra$reproducciones), median(datos_muestra$reproducciones),
+              mean(datos_muestra$bpm),
+              mean(datos_muestra$modo == "Major") * 100,
+              mean(is.na(datos_muestra$tonalidad)) * 100)
+)
+comparacion[, 2:3] <- round(comparacion[, 2:3], 1)
+knitr::kable(comparacion)
+```
+
+En la muestra, 33 canciones no tienen tonalidad, por lo que los análisis de esa variable usan 267 canciones, en 11 tonalidades (no hay ninguna en C). Estos faltantes ya se habían detectado en la limpieza (`r ref("t_faltantes")`) y su proporción en la muestra se compara con la de la base en la `r ref("t_comparacion")`.
+
+# Valores extremos
+
+Se usó el criterio de 1,5 × RIC y boxplots, sobre la muestra de 300 canciones.
+
+**`r num("Tabla", 5, "t_extremos")`.** Valores extremos por variable (criterio 1,5 × RIC)
+
+```{r extremos}
+vars_num <- c("playlists_spotify", "charts_spotify", "reproducciones",
+              "playlists_apple", "playlists_deezer", "bpm",
+              "bailabilidad", "valencia", "energia")
+
+contar_extremos <- function(x) {
+  q <- quantile(x, c(0.25, 0.75))
+  iqr <- q[2] - q[1]
+  fuera <- x < q[1] - 1.5 * iqr | x > q[2] + 1.5 * iqr
+  c(n_extremos = sum(fuera), pct_extremos = mean(fuera) * 100)
+}
+
+tabla_extremos <- t(sapply(datos_muestra[, vars_num], contar_extremos))
+knitr::kable(round(tabla_extremos, 1))
+```
+
+Cada boxplot lleva su número en el título. El punto rojo de cada boxplot marca la media. Bajo cada boxplot se detallan los valores extremos y las medidas descriptivas de la variable (media, mediana, moda, coeficiente de asimetría y coeficiente de variación). Cuando una variable continua no repite valores, la moda se aproxima con el centro de la clase más frecuente del histograma.
+
+```{r funciones-boxplot}
+# Formato con coma decimal y punto de miles
+fmt <- function(x, d = 1) format(round(x, d), big.mark = ".", decimal.mark = ",", nsmall = d)
+fmt_moda <- function(x) if (x == round(x)) fmt(x, 0) else fmt(x, 1)
+
+# Moda: valor más repetido; si no hay repetidos, centro de la clase más frecuente
+moda <- function(x) {
+  tt <- table(x)
+  if (max(tt) >= 2) {
+    as.numeric(names(tt)[tt == max(tt)][1])
+  } else {
+    h <- hist(x, plot = FALSE)
+    h$mids[which.max(h$counts)]
+  }
+}
+
+# Cantidad y ubicación de extremos de una variable (para citar el boxplot desde otras secciones)
+ext_txt <- function(v) {
+  x <- datos_muestra[[v]]
+  q <- quantile(x, c(0.25, 0.75))
+  lim <- 1.5 * (q[2] - q[1])
+  arriba <- sum(x > q[2] + lim)
+  abajo <- sum(x < q[1] - lim)
+  n <- arriba + abajo
+  if (n == 0) return("0 valores extremos")
+  donde <- if (abajo == 0) {
+    "todos por encima del límite superior"
+  } else if (arriba == 0) {
+    "todos por debajo del límite inferior"
+  } else {
+    paste0(arriba, " por encima y ", abajo, " por debajo")
+  }
+  paste0(n, if (n == 1) " valor extremo (" else " valores extremos (", donde, ")")
+}
+
+boxplot_var <- function(v) {
+  x <- datos_muestra[[v]]
+  etiqueta <- v
+  if (v == "reproducciones") {
+    x <- x / 1e6
+    etiqueta <- "reproducciones (millones)"
+  }
+  par(mar = c(3.5, 2, 3.8, 1))
+  boxplot(x, main = paste0(num("Figura", 5, paste0("box_", v)), ":\n", etiqueta),
+          font.main = 1, cex.main = 1.25, cex.axis = 1.15, horizontal = TRUE, col = "pink", outcex = 0.5)
+  points(mean(x), 1, pch = 19, col = "red", cex = 1.3)   # punto rojo = media
+}
+
+# Texto breve de cada boxplot, armado con los valores de la muestra
+descripcion <- function(v, nombre = TRUE) {
+  x <- datos_muestra[[v]]
+  etiqueta <- paste0("`", v, "`")
+  if (v == "reproducciones") {
+    x <- x / 1e6
+    etiqueta <- paste0(etiqueta, " (en millones)")
+  }
+  m <- mean(x); me <- median(x); s <- sd(x)
+  cv <- s / m * 100
+  asim <- 3 * (m - me) / s
+
+  q <- quantile(x, c(0.25, 0.75))
+  lim <- 1.5 * (q[2] - q[1])
+  arriba <- sum(x > q[2] + lim)
+  abajo <- sum(x < q[1] - lim)
+  n_ext <- arriba + abajo
+  pct <- n_ext / length(x) * 100
+
+  # Valores extremos
+  if (n_ext == 0) {
+    ext <- "No presenta valores extremos."
+  } else {
+    donde <- if (abajo == 0) {
+      "todos por encima del límite superior"
+    } else if (arriba == 0) {
+      "todos por debajo del límite inferior"
+    } else {
+      paste0(arriba, " por encima del límite superior y ", abajo, " por debajo del inferior")
+    }
+    ext <- paste0("Presenta ", n_ext, if (n_ext == 1) " valor extremo (" else " valores extremos (",
+                  fmt(pct), " %), ", donde, ".")
+  }
+
+  # Forma de la distribución (coeficiente de asimetría de Pearson)
+  lado <- if (asim > 0) "a la derecha" else "a la izquierda"
+  forma <- if (abs(asim) < 0.2) {
+    "Distribución aproximadamente simétrica"
+  } else if (abs(asim) < 0.5) {
+    paste0("Leve asimetría ", lado)
+  } else {
+    paste0("Asimetría marcada ", lado)
+  }
+  rel <- if (asim >= 0.2) {
+    "la media supera a la mediana"
+  } else if (asim <= -0.2) {
+    "la media es menor que la mediana"
+  } else {
+    "media y mediana casi coinciden"
+  }
+
+  # Coeficiente de variación
+  cv_txt <- if (cv < 30) "baja" else if (cv < 70) "moderada" else "alta"
+  enlace <- if (n_ext == 0) {
+    ""
+  } else if (cv >= 70) {
+    " Los extremos se acompañan de un coeficiente de variación alto."
+  } else {
+    paste0(" Aun con extremos, el coeficiente de variación se mantiene ",
+           if (cv < 30) "bajo" else "moderado", ".")
+  }
+
+  paste0(if (nombre) paste0("**", etiqueta, ":** ") else "", ext, " ", forma, " (coeficiente de asimetría ",
+         fmt(asim, 2), "): ", rel, " (", fmt(m), " y ", fmt(me), ") y la moda es ",
+         fmt_moda(moda(x)), ". El coeficiente de variación es de ", fmt(cv, 0),
+         " %, una dispersión relativa ", cv_txt, ".", enlace)
+}
+```
+
+```{r box-dos-primeros, fig.show='hold', out.width='48%', fig.width=3.3, fig.height=2.5}
+boxplot_var("playlists_spotify")
+boxplot_var("charts_spotify")
+```
+
+|  |  |
+|:----------------------------------------|:----------------------------------------|
+| `r descripcion("playlists_spotify", FALSE)` | `r descripcion("charts_spotify", FALSE)` |
+
+```{r box-reproducciones-apple, fig.show='hold', out.width='48%', fig.width=3.3, fig.height=2.5}
+boxplot_var("reproducciones")
+boxplot_var("playlists_apple")
+```
+
+|  |  |
+|:----------------------------------------|:----------------------------------------|
+| `r descripcion("reproducciones", FALSE)` | `r descripcion("playlists_apple", FALSE)` |
+
+```{r box-deezer-bpm, fig.show='hold', out.width='48%', fig.width=3.3, fig.height=2.5}
+boxplot_var("playlists_deezer")
+boxplot_var("bpm")
+```
+
+|  |  |
+|:----------------------------------------|:----------------------------------------|
+| `r descripcion("playlists_deezer", FALSE)` | `r descripcion("bpm", FALSE)` |
+
+```{r box-bailabilidad-valencia, fig.show='hold', out.width='48%', fig.width=3.3, fig.height=2.5}
+boxplot_var("bailabilidad")
+boxplot_var("valencia")
+```
+
+|  |  |
+|:----------------------------------------|:----------------------------------------|
+| `r descripcion("bailabilidad", FALSE)` | `r descripcion("valencia", FALSE)` |
+
+```{r box-energia, fig.show='hold', out.width='48%', fig.width=3.3, fig.height=2.5}
+boxplot_var("energia")
+```
+
+|  |  |
+|:----------------------------------------|:----------------------------------------|
+| `r descripcion("energia", FALSE)` |  |
+
+Según la `r ref("t_extremos")`, las variables con más extremos son `playlists_deezer` (37 canciones, 12,3%; `r ref("box_playlists_deezer")`), `playlists_spotify` (31, 10,3%; `r ref("box_playlists_spotify")`) y `charts_spotify` (29, 9,7%; `r ref("box_charts_spotify")`). `reproducciones` (`r ref("box_reproducciones")`) tiene 19 (6,3%), todos por encima del límite superior, con un máximo de 2.808 millones ("Sunflower - Spider-Man: Into the Spider-Verse"). `valencia` (`r ref("box_valencia")`) no tiene ninguno. Las colas de valores altos de `reproducciones` y `playlists_spotify` se vuelven a ver, con otra herramienta, en sus histogramas del análisis univariado.
+
+# Análisis univariado
+
+## Variables cuantitativas
+
+**`r num("Tabla", 6, "t_medidas")`.** Medidas descriptivas de las variables cuantitativas
+
+```{r univariado-medidas}
+vars_uni <- c("reproducciones", "playlists_spotify", "bailabilidad",
+              "energia", "valencia", "bpm")
+
+medidas <- function(x) {
+  m <- mean(x)
+  c(media = m,
+    mediana = median(x),
+    desvio = sd(x),
+    CV_pct = sd(x) / m * 100,
+    Q1 = unname(quantile(x, 0.25)),
+    Q3 = unname(quantile(x, 0.75)),
+    asimetria = 3 * (m - median(x)) / sd(x))
+}
+
+tabla_uni <- t(sapply(datos_muestra[, vars_uni], medidas))
+knitr::kable(round(tabla_uni, 2))
+```
+
+```{r univariado-histogramas, fig.width=9, fig.height=6.5}
+par(mfrow = c(2, 3), mar = c(4.5, 4.5, 5, 1))
+for (v in vars_uni) {
+  x <- datos_muestra[[v]]
+  etiqueta <- v
+  if (v == "reproducciones") {
+    x <- x / 1e6
+    etiqueta <- "reproducciones (millones)"
+  }
+  h <- hist(x, plot = FALSE)
+  ymax <- max(h$counts)
+  if (v %in% c("bpm", "valencia", "energia")) {
+    mu <- mean(x); desv <- sd(x); n <- length(x); ancho <- diff(h$breaks)[1]
+    ymax <- max(ymax, dnorm(mu, mu, desv) * n * ancho)   # que la curva entre en el gráfico
+  }
+  hist(x, main = paste0(num("Figura", 6, paste0("hist_", v)), ":\n", etiqueta), xlab = etiqueta, ylab = "Frecuencia",
+       col = "pink", border = "white", ylim = c(0, ymax * 1.1),
+       font.main = 1, cex.main = 1.8, cex.lab = 1.5, cex.axis = 1.4)
+  
+  if (v %in% c("bpm", "valencia", "energia")) {
+    curve(dnorm(x, mu, desv) * n * ancho, add = TRUE, lwd = 2, col = "darkred")
+  }
+}
+par(mfrow = c(1, 1))
+```
+
+Se calcularon media, mediana, desvío estándar, coeficiente de variación (CV), cuartiles y el coeficiente de asimetría de Pearson, 3 × (media − mediana) / desvío: cerca de 0 indica simetría, positivo indica cola a la derecha y negativo, cola a la izquierda (`r ref("t_medidas")`).
+
+Los histogramas de este apartado y los boxplots de la sección de valores extremos describen las mismas variables: el histograma muestra la forma completa de la distribución y el boxplot la resume y marca los extremos.
+
+### `reproducciones`
+
+Es asimétrica a la derecha (coeficiente 1,19): la mayoría de las canciones tiene pocas reproducciones y unas pocas, muy escuchadas, estiran la cola hacia valores altos. Por eso la media (498,5 millones) queda muy por encima de la mediana (289,5 millones) y el CV es de 105%. Se ve en el histograma (`r ref("hist_reproducciones")`), donde las barras bajan de a poco hacia la derecha, y en el boxplot (`r ref("box_reproducciones")`), donde la media queda a la derecha de la mediana y aparecen `r ext_txt("reproducciones")`.
+
+### `playlists_spotify`
+
+Tiene el mismo patrón, con una cola derecha aún más pesada en términos relativos (coeficiente 1,10 y CV de 154%): la media (5.066) más que duplica a la mediana (2.198) porque unas pocas canciones aparecen en muchísimas playlists (`r ref("hist_playlists_spotify")` y `r ref("box_playlists_spotify")`, donde hay `r ext_txt("playlists_spotify")`). Que ambas variables sean asimétricas de la misma forma es esperable, porque más adelante se ve que están fuertemente relacionadas.
+
+### `bailabilidad`
+
+Es bastante simétrica, con una leve asimetría a la izquierda (media 68,8 y mediana 71): la cola va hacia los valores bajos en el histograma (`r ref("hist_bailabilidad")`) y, en el boxplot (`r ref("box_bailabilidad")`), la media queda levemente a la izquierda de la mediana y se observan `r ext_txt("bailabilidad")`.
+
+### `bpm`, `valencia` y `energia`
+
+Sus histogramas (`r ref("hist_bpm")`, `r ref("hist_valencia")` y `r ref("hist_energia")`) se aproximan a una **distribución normal**: forma de campana, con la mayoría de los valores en el centro y media y mediana casi iguales (`bpm`: 122,5 y 120; `valencia`: 52,4 y 52; `energia`: 64,2 y 66). La curva roja es la normal con la misma media y desvío que los datos. Los boxplots (`r ref("box_bpm")`, `r ref("box_valencia")` y `r ref("box_energia")`) lo confirman, con la media cerca de la mediana y `r ext_txt("bpm")` en `bpm`, `r ext_txt("valencia")` en `valencia` y `r ext_txt("energia")` en `energia`. `energia` es la que más se aparta de la normal, por su leve asimetría a la izquierda.
+
+## Variables cualitativas y cuantitativas discretas
+
+Se agrupan acá las variables cualitativas (`modo` y `tonalidad`) y las cuantitativas discretas (`cant_artistas` y `anio_lanzamiento`) porque todas toman pocos valores distintos, por lo que se resumen con tablas de frecuencias y gráficos de barras (el año, agrupado por década).
+
+```{r univariado-cualitativas}
+tabla_frec <- function(x, nombre) {
+  t <- table(x)                      
+  t <- sort(t, decreasing = TRUE)
+  df <- data.frame(categoria = names(t),
+                   frecuencia = as.vector(t),
+                   porcentaje = round(as.vector(prop.table(t)) * 100, 1))
+  names(df)[1] <- nombre
+  df
+}
+
+```
+
+**`r num("Tabla", 6, "t_modo")`.** Distribución del modo
+
+```{r tabla-modo}
+knitr::kable(tabla_frec(datos_muestra$modo, "modo"))
+```
+
+**`r num("Tabla", 6, "t_tonalidad")`.** Distribución de la tonalidad (267 canciones con dato)
+
+```{r tabla-tonalidad}
+knitr::kable(tabla_frec(datos_muestra$tonalidad, "tonalidad"))
+```
+
+La siguiente tabla muestra cuántas canciones tienen 1, 2, 3 o más artistas; las de cuatro o más son solo `r sum(datos_muestra$cant_artistas >= 4)` en la muestra.
+
+**`r num("Tabla", 6, "t_cant_artistas")`.** Cantidad de artistas que participan en cada canción
+
+```{r tabla-cant-artistas}
+tabla_frec_acum <- function(x, nombre) {
+  t <- table(x)
+  data.frame(valor = names(t),
+             frecuencia = as.vector(t),
+             porcentaje = round(as.vector(prop.table(t)) * 100, 1),
+             frec_acumulada = cumsum(as.vector(t)),
+             porc_acumulado = round(cumsum(as.vector(prop.table(t))) * 100, 1)) |>
+    setNames(c(nombre, "frecuencia", "porcentaje",
+               "frec_acumulada", "porc_acumulado"))
+}
+
+knitr::kable(tabla_frec_acum(datos_muestra$cant_artistas, "cant_artistas"))
+```
+
+```{r univariado-barras, fig.width=8, fig.height=5.5, out.width='85%', fig.align='center'}
+# Año de lanzamiento agrupado por década
+anio <- as.numeric(datos_muestra$anio_lanzamiento)
+cortes <- seq(floor(min(anio) / 10) * 10, floor(max(anio) / 10) * 10 + 10, by = 10)
+etiquetas_decada <- paste0(head(cortes, -1), "-", pmin(tail(cortes, -1) - 1, max(anio)))
+decada <- cut(anio, breaks = cortes, right = FALSE, labels = etiquetas_decada)
+
+par(mfrow = c(2, 2))
+barplot(table(datos_muestra$modo), font.main = 1, main = paste0(num("Figura", 6, "barra_modo"), ": modo"),
+        col = "pink", border = "white", ylab = "Frecuencia")
+barplot(sort(table(datos_muestra$tonalidad), decreasing = TRUE),
+        font.main = 1, main = paste0(num("Figura", 6, "barra_tonalidad"), ": tonalidad"), col = "pink", border = "white",
+        las = 2, ylab = "Frecuencia")
+barplot(table(datos_muestra$cant_artistas), font.main = 1, main = paste0(num("Figura", 6, "barra_cant_artistas"), ": cant_artistas"),
+        col = "pink", border = "white", ylab = "Frecuencia")
+barplot(table(decada), font.main = 1, main = paste0(num("Figura", 6, "barra_anio"), ": anio_lanzamiento (por década)"),
+        col = "pink", border = "white", las = 2, ylab = "Frecuencia")
+par(mfrow = c(1, 1))
+```
+
+Cada gráfico de barras repite la información de su tabla de frecuencias: `modo` (`r ref("barra_modo")` y `r ref("t_modo")`), `tonalidad` (`r ref("barra_tonalidad")` y `r ref("t_tonalidad")`) y `cant_artistas` (`r ref("barra_cant_artistas")` y `r ref("t_cant_artistas")`). El modo mayor representa el `r fmt(mean(datos_muestra$modo == "Major") * 100)` % de la muestra, la tonalidad más frecuente es `r names(sort(table(datos_muestra$tonalidad), decreasing = TRUE))[1]` (`r max(table(datos_muestra$tonalidad))` canciones) y el `r fmt(mean(datos_muestra$cant_artistas == 1) * 100)` % de las canciones tiene un solo artista.
+
+En `anio_lanzamiento` (`r ref("barra_anio")`), la gran mayoría de las canciones es reciente: el `r round(mean(datos_muestra$anio_lanzamiento %in% c(2021, 2022)) * 100)` % es de 2021 o 2022 y la mediana es `r median(datos_muestra$anio_lanzamiento)`; las más antiguas llegan hasta `r min(datos_muestra$anio_lanzamiento)`.
+
+## Variable sintética: nivel de reproducciones
+
+Para contar con una variable cualitativa ordinal se creó `nivel_reproducciones` a partir de `reproducciones`, usando los cuartiles de la muestra (`r ref("t_medidas")`): **Bajo** (hasta Q1, 136,4 millones), **Medio** (entre Q1 y Q3) y **Alto** (más de Q3, 687,4 millones). Es ordinal porque sus categorías tienen un orden natural.
+
+**`r num("Tabla", 6, "t_nivel")`.** Distribución del nivel de reproducciones
+
+```{r nivel-reproducciones, fig.width=4, fig.height=3, fig.align='center'}
+q_reproducciones <- quantile(datos_muestra$reproducciones, c(0.25, 0.75))
+
+datos_muestra$nivel_reproducciones <- cut(datos_muestra$reproducciones,
+                                   breaks = c(-Inf, q_reproducciones[1], q_reproducciones[2], Inf),
+                                   labels = c("Bajo", "Medio", "Alto"),
+                                   ordered_result = TRUE)
+
+tabla_nivel <- table(datos_muestra$nivel_reproducciones)
+knitr::kable(data.frame(nivel_reproducciones = names(tabla_nivel),
+                        frecuencia = as.vector(tabla_nivel),
+                        porcentaje = round(as.vector(prop.table(tabla_nivel)) * 100, 1)))
+
+barplot(tabla_nivel, font.main = 1, main = paste0(num("Figura", 6, "barra_nivel"), ": nivel_reproducciones"), col = "pink", border = "white",
+        ylab = "Frecuencia")
+```
+
+`nivel_reproducciones` resume en tres categorías la distribución vista en el histograma (`r ref("hist_reproducciones")`) y en el boxplot (`r ref("box_reproducciones")`). Como los cortes son Q1 y Q3, Bajo y Alto reúnen cada uno cerca del 25 % de las canciones y la mitad restante queda en Medio (`r ref("t_nivel")` y `r ref("barra_nivel")`). Alto incluye a todas las canciones que el boxplot marca como valores extremos (`r ext_txt("reproducciones")`), es decir, la cola derecha del histograma.
+
+# Análisis bivariado
+
+Todos los análisis bivariados siguientes, salvo uno, tienen a `reproducciones` de un lado. Es la variable central del estudio (`r ref("t_variables")`) y la medida de éxito de una canción, y el objetivo general es saber qué características se asocian con tener más reproducciones. Las demás variables (playlists, año de lanzamiento, cantidad de artistas, atributos de audio y modo) describen a la canción, por eso se las compara con `reproducciones` y no entre sí: cruzar, por ejemplo, `bailabilidad` con `energia` no ayudaría a responder ninguna de las preguntas planteadas. La excepción es la relación entre `tonalidad` y `modo`, que se estudia aparte porque responde al segundo objetivo (la relación entre ambas) y no al de las reproducciones.
+
+## Cuantitativa – cuantitativa
+
+Se estudia cómo se relacionan las reproducciones con la presencia en playlists, los atributos de audio, el año de lanzamiento y la cantidad de artistas. Como `reproducciones` y `playlists_spotify` son muy asimétricas, se calcula la correlación de Pearson (relación lineal) y la de Spearman (relación creciente o decreciente, basada en rangos). Luego se ajusta una regresión lineal simple entre `reproducciones` y `playlists_spotify`, la relación más fuerte.
+
+**`r num("Tabla", 7, "t_correlaciones")`.** Correlación de cada variable con las reproducciones
+
+```{r bivariado-cuanti-medidas}
+vars_vs <- c("playlists_spotify", "anio_lanzamiento", "cant_artistas",
+             "bailabilidad", "energia", "valencia", "bpm")
+
+tabla_reproducciones <- data.frame(
+  variable = vars_vs,
+  pearson  = sapply(vars_vs, function(v)
+    round(cor(datos_muestra[[v]], datos_muestra$reproducciones), 3)),
+  spearman = sapply(vars_vs, function(v)
+    round(cor(datos_muestra[[v]], datos_muestra$reproducciones,
+              method = "spearman"), 3)),
+  row.names = NULL)
+
+# Coeficiente de una variable con las reproducciones, con coma decimal y signo menos
+cc <- function(v, tipo = "pearson") {
+  gsub("-", "−", fmt(tabla_reproducciones[tabla_reproducciones$variable == v, tipo], 3), fixed = TRUE)
+}
+
+knitr::kable(tabla_reproducciones)
+```
+
+```{r bivariado-cuanti-graficos, fig.width=11, fig.height=6}
+par(mfrow = c(2, 4))
+for (v in vars_vs) {
+  x <- datos_muestra[[v]]
+  if (v == "cant_artistas") x <- jitter(x, amount = 0.15)
+  escala <- if (v == "playlists_spotify") "xy" else "y"
+  plot(x, datos_muestra$reproducciones / 1e6, log = escala,
+       pch = 19, col = rgb(0.7, 0.2, 0.6, 0.5),
+       xlab = v, ylab = "reproducciones (millones, escala log)",
+       main = paste0(num("Figura", 7, paste0("disp_", v)), ": ", v), font.main = 1, cex.main = 0.9)
+}
+par(mfrow = c(1, 1))
+```
+
+- **Playlists (relación fuerte y positiva):** Pearson `r cc("playlists_spotify")` y Spearman `r cc("playlists_spotify", "spearman")`. Tiene sentido que sea positiva: una canción que está en más playlists llega a más oyentes y se reproduce más, y a la vez una canción muy escuchada tiende a ser agregada a más playlists. Se ve en `r ref("disp_playlists_spotify")`, donde los puntos suben de izquierda a derecha, y se nota más con escala logarítmica. Que la relación sea tan fuerte se explica en buena parte por los extremos que ya habíamos visto: tanto `reproducciones` como `playlists_spotify` son muy asimétricas a la derecha (`r ref("hist_reproducciones")` y `r ref("hist_playlists_spotify")`), con `r ext_txt("reproducciones")` en `reproducciones` y `r ext_txt("playlists_spotify")` en `playlists_spotify` (`r ref("box_reproducciones")` y `r ref("box_playlists_spotify")`), y es esperable que muchos de esos extremos sean las mismas canciones exitosas en las dos variables. Spearman da más alto que Pearson porque no se deja arrastrar por esos valores. Es una asociación: no prueba que las playlists causen las reproducciones.
+- **Año de lanzamiento (relación negativa, de moderada a fuerte):** Spearman `r cc("anio_lanzamiento", "spearman")` y Pearson `r cc("anio_lanzamiento")`. Es lógico que sea negativa: una canción más antigua tuvo más tiempo para acumular reproducciones, mientras que las más recientes todavía no llegaron a juntar tantas. Eso encaja con lo que mostraba `r ref("barra_anio")`: el `r round(mean(datos_muestra$anio_lanzamiento %in% c(2021, 2022)) * 100)` % de la muestra es de 2021 o 2022, así que la gran mayoría son canciones recientes. Las pocas canciones antiguas (hasta `r min(datos_muestra$anio_lanzamiento)`) que siguen entre las más escuchadas pesan mucho en la correlación de Pearson, que es la que más se ve afectada por los valores alejados, y probablemente por eso sale más baja que Spearman (`r ref("disp_anio_lanzamiento")`).
+- **Cantidad de artistas (relación débil y negativa):** Pearson `r cc("cant_artistas")` y Spearman `r cc("cant_artistas", "spearman")`. Podría esperarse que las colaboraciones llegaran a más gente, pero acá la relación es apenas negativa y tan débil que no permite sacar una conclusión. Además, la mayoría de las canciones tiene uno o dos artistas (`r ref("barra_cant_artistas")` y `r ref("t_cant_artistas")`) y las de cuatro o más son solo `r sum(datos_muestra$cant_artistas >= 4)`, por lo que esos pocos casos pesan poco y varían mucho (`r ref("disp_cant_artistas")`).
+- **Atributos de audio (relación prácticamente nula):** las correlaciones de Pearson con las reproducciones son `r cc("bailabilidad")` para `bailabilidad`, `r cc("energia")` para `energia`, `r cc("valencia")` para `valencia` y `r cc("bpm")` para `bpm`, todas cerca de cero. Es razonable que sea así: entre las canciones más escuchadas hay de todos los estilos (rápidas y lentas, alegres y tristes), por lo que ninguna característica por sí sola distingue a las que tienen más reproducciones. En los gráficos (`r ref("disp_bailabilidad")`, `r ref("disp_energia")`, `r ref("disp_valencia")` y `r ref("disp_bpm")`) se ve una nube de puntos sin dirección. Esto no se debe a los extremos de las reproducciones, que afectan por igual a todas las variables: `bpm`, `valencia` y `energia` son aproximadamente normales (`r ref("hist_bpm")`, `r ref("hist_valencia")` y `r ref("hist_energia")`) y `bailabilidad` es bastante simétrica (`r ref("hist_bailabilidad")`), a diferencia de `reproducciones` (`r ref("hist_reproducciones")`).
+
+### Regresión lineal simple
+
+Como la relación entre `reproducciones` y `playlists_spotify` es la más fuerte (`r ref("t_correlaciones")`), se ajusta una regresión lineal simple con `reproducciones` como variable respuesta y `playlists_spotify` como variable explicativa. Ambas son muy asimétricas a la derecha (`r ref("hist_reproducciones")` y `r ref("hist_playlists_spotify")`) y la relación se ve más clara en escala logarítmica (`r ref("disp_playlists_spotify")`), por lo que el modelo se ajusta con los logaritmos de las dos variables: $\log(\text{reproducciones}) = \beta_0 + \beta_1 \cdot \log(\text{playlists\_spotify}) + \varepsilon$. Con logaritmos, la pendiente se interpreta en porcentajes.
+
+```{r regresion-modelo}
+reg_dat <- datos_muestra[datos_muestra$playlists_spotify > 0 & datos_muestra$reproducciones > 0, ]
+reg_dat$log_playlists <- log(reg_dat$playlists_spotify)
+reg_dat$log_repro <- log(reg_dat$reproducciones)
+
+modelo <- lm(log_repro ~ log_playlists, data = reg_dat)
+res_mod <- summary(modelo)
+coefs <- res_mod$coefficients
+b0 <- coefs[1, 1]
+b1 <- coefs[2, 1]
+r2 <- res_mod$r.squared
+
+# Valor que predice el modelo para una canción con la mediana de playlists
+med_pl <- median(reg_dat$playlists_spotify)
+pred_med <- exp(b0 + b1 * log(med_pl)) / 1e6
+med_rep <- median(reg_dat$reproducciones) / 1e6
+```
+
+**`r num("Tabla", 7, "t_regresion")`.** Regresión de log(reproducciones) sobre log(playlists_spotify)
+
+```{r tabla-regresion}
+tabla_reg <- data.frame(
+  termino = c("Intercepto", "Pendiente"),
+  estimacion = round(coefs[, 1], 3),
+  error_estandar = round(coefs[, 2], 3),
+  t = round(coefs[, 3], 2),
+  p_valor = ifelse(coefs[, 4] < 0.001, "< 0,001", format(round(coefs[, 4], 3), decimal.mark = ",")),
+  row.names = NULL
+)
+knitr::kable(tabla_reg)
+```
+
+```{r regresion-graficos, fig.width=10, fig.height=4.4}
+par(mfrow = c(1, 2), mar = c(4.5, 4.5, 4, 1))
+
+# Recta ajustada, dibujada en las unidades originales con ejes logarítmicos
+x_seq <- seq(min(reg_dat$playlists_spotify), max(reg_dat$playlists_spotify), length.out = 200)
+y_aj <- exp(predict(modelo, data.frame(log_playlists = log(x_seq)))) / 1e6
+plot(reg_dat$playlists_spotify, reg_dat$reproducciones / 1e6, log = "xy",
+     pch = 19, col = rgb(0.7, 0.2, 0.6, 0.5),
+     xlab = "playlists_spotify (escala log)", ylab = "reproducciones (millones, escala log)",
+     main = paste0(num("Figura", 7, "reg_ajuste"), ":\nrecta ajustada"),
+     font.main = 1, cex.main = 1.4, cex.lab = 1.2, cex.axis = 1.1)
+lines(x_seq, y_aj, col = "red", lwd = 2)
+
+# Residuos según los valores ajustados
+plot(fitted(modelo), resid(modelo),
+     pch = 19, col = rgb(0.7, 0.2, 0.6, 0.5),
+     xlab = "valores ajustados (log de reproducciones)", ylab = "residuos",
+     main = paste0(num("Figura", 7, "reg_residuos"), ":\nresiduos según los valores ajustados"),
+     font.main = 1, cex.main = 1.4, cex.lab = 1.2, cex.axis = 1.1)
+abline(h = 0, lty = 2)
+par(mfrow = c(1, 1))
+```
+
+- **Pendiente ($\beta_1$ = `r fmt(b1, 3)`):** es positiva, como la correlación: por cada 1% más de playlists, las reproducciones aumentan en promedio cerca de `r fmt(b1, 2)` % (`r ref("t_regresion")`). El p-valor de la pendiente es `r ifelse(coefs[2, 4] < 0.001, "menor a 0,001", fmt(coefs[2, 4], 3))`, así que la relación observada en la muestra difícilmente se deba al azar. Como la recta se dibuja en escala logarítmica, en las unidades originales la relación no es una línea recta sino una curva creciente (`r ref("reg_ajuste")`).
+- **Intercepto ($\beta_0$ = `r fmt(b0, 3)`):** es el valor de log(reproducciones) cuando log(playlists) vale 0, es decir, para una canción en una sola playlist. Ese punto está fuera de lo observado (el mínimo de la muestra es de `r fmt(min(reg_dat$playlists_spotify), 0)` playlists), por lo que no tiene una interpretación útil: solo sirve para ubicar la recta.
+- **Ajuste (R² = `r fmt(r2, 3)`):** el modelo explica el `r fmt(r2 * 100, 1)` % de la variabilidad de log(reproducciones); el resto depende de otros factores que no están en el modelo, como el año de lanzamiento. Equivale a una correlación de `r fmt(sqrt(r2), 3)` entre los logaritmos, que se calcula en otra escala y por eso no tiene por qué coincidir con el Pearson (`r cc("playlists_spotify")`) ni con el Spearman (`r cc("playlists_spotify", "spearman")`) de la `r ref("t_correlaciones")`.
+- **Ejemplo:** para una canción con la mediana de playlists de la muestra (`r fmt(med_pl, 0)`), el modelo predice unos `r fmt(pred_med, 1)` millones de reproducciones, mientras que la mediana real de reproducciones es de `r fmt(med_rep, 1)` millones.
+- **Residuos (`r ref("reg_residuos")`):** para que un modelo lineal con logaritmos sea razonable, los residuos tienen que repartirse sin forma alrededor de 0 (línea punteada), sin curvarse ni abrirse en abanico. Esta figura sirve para revisar eso.
+
+## Cualitativa – cuantitativa
+
+Se compara la distribución de `reproducciones` entre las canciones en modo mayor y en modo menor, apoyándose en la mediana y los cuartiles (en millones).
+
+**`r num("Tabla", 7, "t_reproducciones_modo")`.** Reproducciones (en millones) según el modo
+
+```{r bivariado-cualicuanti-medidas}
+reproducciones_mill <- datos_muestra$reproducciones / 1e6
+
+medidas_grupo <- function(x) {
+  c(n = length(x),
+    media = mean(x),
+    mediana = median(x),
+    desvio = sd(x),
+    Q1 = unname(quantile(x, 0.25)),
+    Q3 = unname(quantile(x, 0.75)))
+}
+
+tabla_modo <- t(sapply(split(reproducciones_mill, datos_muestra$modo), medidas_grupo))
+knitr::kable(round(tabla_modo, 1))
+```
+
+```{r bivariado-cualicuanti-grafico, fig.width=7, fig.height=3.2, out.width='85%', fig.align='center'}
+boxplot(reproducciones_mill ~ datos_muestra$modo, horizontal = TRUE,
+        col = "pink",
+        xlab = "reproducciones (millones)", ylab = "modo",
+        main = paste0(num("Figura", 7, "box_modo"), ": reproducciones según el modo"),
+        font.main = 1, cex.main = 1.4, cex.lab = 1.2, cex.axis = 1.2)
+
+# punto rojo = media de cada modo
+medias_modo <- tapply(reproducciones_mill, datos_muestra$modo, mean)
+points(medias_modo, seq_along(medias_modo), pch = 19, col = "red", cex = 1.3)
+```
+
+Según la `r ref("t_reproducciones_modo")`, las canciones en modo mayor tienen una mediana algo más alta que las de modo menor: 300,8 millones contra 264,0 (alrededor de 14% más), y los cuartiles siguen el mismo sentido. En cambio, las medias son casi iguales (504,1 y 491,1 millones; son los puntos rojos del boxplot). La diferencia es pequeña frente a la dispersión: los desvíos (505,6 y 552,4 millones) son parecidos a las medias y los boxplots (`r ref("box_modo")`) se superponen casi por completo. Ambas distribuciones son muy asimétricas, con canciones muy escuchadas en los dos modos, algo que ya se veía para `reproducciones` en general (`r ref("hist_reproducciones")` y `r ref("box_reproducciones")`). Los tamaños de los grupos coinciden con la distribución del modo (`r ref("t_modo")` y `r ref("barra_modo")`): `r sum(datos_muestra$modo == "Major")` canciones en modo mayor y `r sum(datos_muestra$modo == "Minor")` en modo menor. Con estas medidas descriptivas no se puede afirmar que la diferencia exista más allá de esta muestra.
+
+## Cualitativa – cualitativa
+
+Se estudia si la tonalidad y el modo están asociados, con las 267 canciones que tienen dato de tonalidad. Se usan la tabla de contingencia (cantidad de canciones en cada combinación de tonalidad y modo), los porcentajes por tonalidad y un gráfico de barras apiladas.
+
+**Por qué estas dos variables:** `tonalidad` y `modo` son las dos únicas variables cualitativas originales de la base conservada (`r ref("t_variables")`); el resto son cuantitativas, salvo `nivel_reproducciones`, que no viene en los datos sino que es una variable sintética creada a partir de `reproducciones`. Cruzar `nivel_reproducciones` con `modo` o con `tonalidad` repetiría, de forma más gruesa, la comparación entre `reproducciones` y el modo que ya se hizo en la sección cualitativa–cuantitativa (`r ref("t_reproducciones_modo")`). Por último, hay una razón propia de la música: en teoría cualquier tonalidad puede estar en modo mayor o menor, así que no está dado de antemano que una tonalidad determine el modo, y tiene sentido preguntarse si en esta muestra algunas tonalidades se inclinan hacia uno u otro.
+
+```{r bivariado-cualicuali-tablas}
+con_tono <- datos_muestra[!is.na(datos_muestra$tonalidad), ]
+tabla_tm <- table(con_tono$tonalidad, con_tono$modo)
+prop_fila <- prop.table(tabla_tm, 1) * 100
+
+# Tabla de contingencia con totales por fila y por columna
+tabla_tot <- addmargins(tabla_tm)
+rownames(tabla_tot)[nrow(tabla_tot)] <- "Total"
+colnames(tabla_tot)[ncol(tabla_tot)] <- "Total"
+```
+
+**`r num("Tabla", 7, "t_contingencia")`.** Tonalidad según modo: cantidad de canciones (n = 267)
+
+```{r tabla-contingencia}
+knitr::kable(as.data.frame.matrix(tabla_tot))
+```
+
+**`r num("Tabla", 7, "t_porcentajes")`.** Tonalidad según modo: % de cada modo dentro de cada tonalidad
+
+```{r tabla-porcentajes}
+# Porcentajes por fila: la última fila muestra el reparto total de los modos
+prop_tabla <- rbind(prop_fila, Total = prop.table(colSums(tabla_tm)) * 100)
+knitr::kable(round(as.data.frame.matrix(prop_tabla), 1))
+```
+
+```{r bivariado-cualicuali-grafico, fig.width=8, fig.height=4.2, out.width='85%', fig.align='center'}
+orden <- order(prop_fila[, "Major"], decreasing = TRUE)
+pct_major_total <- mean(con_tono$modo == "Major") * 100
+
+barplot(t(prop_fila[orden, ]),
+        col = c("pink", "violet"), las = 2,
+        ylim = c(0, 115), ylab = "% de canciones",
+        xlab = "tonalidad", font.main = 1, main = paste0(num("Figura", 7, "barras_tonalidad_modo"), ": modo según la tonalidad"),
+        legend.text = TRUE,
+        args.legend = list(x = "top", horiz = TRUE, bty = "n"))
+abline(h = pct_major_total, lty = 2)
+```
+
+Las tonalidades difieren bastante en el modo que predomina (`r ref("t_contingencia")`, `r ref("t_porcentajes")` y `r ref("barras_tonalidad_modo")`): D es la más inclinada al modo mayor (80,6%, 25 de 31 canciones), seguida de G# (73,3%), C# (62,2%) y G (60,0%); D# (20,0%), E (23,8%) y F# (34,8%) son mayormente de modo menor. El promedio de la muestra con tonalidad es 53,9% de modo mayor (línea punteada). Ese 53,9% corresponde solo a las canciones con tonalidad; en el total de la muestra, el modo mayor es `r fmt(mean(datos_muestra$modo == "Major") * 100)` % (`r ref("t_modo")` y `r ref("barra_modo")`), y la diferencia se explica porque entre las 33 canciones sin tonalidad predomina el modo mayor (ver más abajo).
+
+**Cómo se interpreta:** si la tonalidad no tuviera relación con el modo, todas las tonalidades tendrían un reparto parecido al del total (la fila "Total" de la tabla de porcentajes: 53,9% de modo mayor). Cuanto más se aleja cada fila de ese reparto, más relacionadas están las dos variables. Acá las diferencias son grandes: D llega a 80,6% de modo mayor y D# baja a 20,0%. Por lo tanto, **la tonalidad y el modo están relacionados**: algunas tonalidades se inclinan al modo mayor y otras al menor. Pero la relación no es total, porque la tonalidad no determina el modo: incluso D, la más inclinada al modo mayor, tiene 19,4% de canciones en modo menor.
+
+
+# Canciones y artistas más escuchados
+
+Hasta acá se analizó qué características se asocian con las reproducciones. Esta sección baja a los casos concretos: quiénes son las canciones y los artistas que forman la cola derecha que ya se veía en el histograma (`r ref("hist_reproducciones")`) y en el boxplot (`r ref("box_reproducciones")`). Se usó la muestra de 300 canciones, igual que en el resto del informe, por lo que los rankings corresponden a la muestra y no necesariamente a toda la base. Las **canciones más escuchadas** son las de mayor `reproducciones`, así que se ordenan de mayor a menor (la moda no sirve acá, porque indica el valor que más se repite y no el más alto). Para los **artistas** se usan dos criterios: la moda de `artistas` (quién aparece en más canciones) y la suma de `reproducciones` (quién acumula más).
+
+```{r top-canciones-artistas}
+# Canciones: se ordenan por reproducciones
+top_canciones <- datos_muestra[order(datos_muestra$reproducciones, decreasing = TRUE),
+                              c("cancion", "artistas", "reproducciones",
+                                "playlists_spotify", "anio_lanzamiento")][1:5, ]
+top_canciones$reproducciones <- round(top_canciones$reproducciones / 1e6, 1)
+names(top_canciones)[3] <- "reproducciones (millones)"
+```
+
+**`r num("Tabla", 8, "t_top_canciones")`.** 5 canciones con más reproducciones (muestra de 300 canciones)
+
+```{r tabla-top-canciones}
+knitr::kable(top_canciones, row.names = FALSE)
+```
+
+```{r top-artistas-calculo}
+
+# Artistas: se separa la colaboración en un artista por fila
+lista_art <- strsplit(datos_muestra$artistas, ",\\s*")
+artistas_long <- data.frame(artista = unlist(lista_art),
+                            reproducciones = rep(datos_muestra$reproducciones, lengths(lista_art)))
+
+n_canciones <- table(artistas_long$artista)
+reproducciones_total <- tapply(artistas_long$reproducciones, artistas_long$artista, sum)
+
+tab_artistas <- data.frame(artista = names(reproducciones_total),
+                           canciones = as.vector(n_canciones[names(reproducciones_total)]),
+                           reproducciones_millones = round(as.vector(reproducciones_total) / 1e6, 1))
+
+top_reproducciones <- tab_artistas[order(-tab_artistas$reproducciones_millones), ][1:5, ]
+top_moda    <- tab_artistas[order(-tab_artistas$canciones,
+                                  -tab_artistas$reproducciones_millones), ][1:5, ]
+
+```
+
+**`r num("Tabla", 8, "t_top_reproducciones")`.** 5 artistas con más reproducciones acumuladas
+
+```{r tabla-top-reproducciones}
+knitr::kable(top_reproducciones, row.names = FALSE)
+```
+
+**`r num("Tabla", 8, "t_top_moda")`.** 5 artistas con más canciones en la muestra (moda)
+
+```{r tabla-top-moda}
+knitr::kable(top_moda, row.names = FALSE)
+```
+
+```{r top-contexto}
+# Para relacionar el top con lo visto antes (límite del boxplot calculado con la muestra, como en la sección de extremos)
+q_rep <- quantile(datos_muestra$reproducciones, c(0.25, 0.75))
+lim_sup <- (q_rep[2] + 1.5 * (q_rep[2] - q_rep[1])) / 1e6
+n_sobre_lim <- sum(top_canciones[[3]] > lim_sup)
+n_mas_playlists <- sum(top_canciones$playlists_spotify > median(datos_muestra$playlists_spotify))
+mediana_anio_top <- median(top_canciones$anio_lanzamiento)
+mediana_anio_muestra <- median(datos_muestra$anio_lanzamiento)
+mismo_artista <- top_moda$artista[1] == top_reproducciones$artista[1]
+n_cancion_top_artista <- sum(grepl(top_reproducciones$artista[1], top_canciones$artistas, fixed = TRUE))
+
+frase_playlists <- if (n_mas_playlists >= 4) {
+  paste0("lo que va en línea con la relación fuerte entre playlists y reproducciones (", ref("disp_playlists_spotify"), " y ", ref("t_regresion"), ")")
+} else {
+  paste0("aunque la relación entre playlists y reproducciones no es perfecta (", ref("disp_playlists_spotify"), " y ", ref("t_regresion"), ")")
+}
+frase_anio <- if (mediana_anio_top < mediana_anio_muestra) {
+  paste0("son más antiguas que la canción típica de la muestra, lo que va en el sentido de la relación negativa entre año y reproducciones (", ref("disp_anio_lanzamiento"), ")")
+} else {
+  paste0("no son más antiguas que la canción típica de la muestra, por lo que no siguen la tendencia general entre año y reproducciones (", ref("disp_anio_lanzamiento"), ")")
+}
+```
+
+Según la `r ref("t_top_canciones")`, la canción más escuchada es **`r top_canciones$cancion[1]`** (`r top_canciones$artistas[1]`), con `r format(top_canciones[[3]][1], big.mark = ".", decimal.mark = ",")` millones de reproducciones. Estas cinco canciones son la cola derecha del histograma y del boxplot: `r n_sobre_lim` de las 5 superan el límite superior del boxplot (`r fmt(lim_sup, 0)` millones), es decir, son valores extremos que se conservaron porque son datos reales de canciones muy exitosas. También se relacionan con lo visto en el análisis bivariado: `r n_mas_playlists` de las 5 tienen más playlists que la mediana de la muestra, `r frase_playlists`. Sus años de lanzamiento van de `r min(top_canciones$anio_lanzamiento)` a `r max(top_canciones$anio_lanzamiento)`: `r frase_anio`.
+
+Entre los artistas, la moda y la suma de reproducciones miden cosas distintas: la primera cuenta en cuántas canciones aparece cada uno (el valor más repetido, igual que la moda de cada variable en la descripción de los boxplots) y la segunda cuánto acumulan. Estos totales no salen de un gráfico anterior del informe: se calculan en esta sección a partir de las variables `artistas` y `reproducciones` (`r ref("t_variables")`) de la muestra de 300 canciones (ver la sección de muestreo), separando cada colaboración en un artista por fila y sumando las `reproducciones` de todas las canciones de cada uno. Como control, `r n_cancion_top_artista` de las 5 canciones de la `r ref("t_top_canciones")` son de **`r top_reproducciones$artista[1]`**, el artista que más acumula, así que su total incluye esas canciones. El artista con más canciones (`r ref("t_top_moda")`) es **`r top_moda$artista[1]`** (`r top_moda$canciones[1]`) y el que acumula más reproducciones (`r ref("t_top_reproducciones")`) es **`r top_reproducciones$artista[1]`** (`r format(top_reproducciones$reproducciones_millones[1], big.mark = ".", decimal.mark = ",")` millones). `r ifelse(mismo_artista, "Es el mismo artista en las dos tablas.", "No coinciden: tener más canciones no implica acumular más reproducciones.")` Como una colaboración se cuenta una vez por cada artista, las tablas se arman con `r nrow(artistas_long)` apariciones de artistas en las 300 canciones, algo esperable por la proporción de canciones con más de un artista (`r ref("barra_cant_artistas")`).
+
+# Conclusiones
+
+Se analizaron 947 canciones de Spotify tras la limpieza (de las 953 originales), y todos los análisis se hicieron sobre una muestra aleatoria de 300.
+
+**Respuesta a la pregunta guía.** Entre las características estudiadas, la presencia en playlists es la que más se asocia con tener más reproducciones, seguida por el año de lanzamiento, que se asocia de forma negativa. En cambio, los atributos de audio, la cantidad de artistas y el modo casi no se asocian con las reproducciones. Además, la tonalidad y el modo están relacionados entre sí. Son asociaciones observadas en la muestra, no causas. Los hallazgos, ordenados según los objetivos, son:
+
+1. **Playlists y año de lanzamiento (primer objetivo).** La presencia en playlists es lo que más se asocia con las reproducciones (Pearson 0,750; Spearman 0,849; ver la `r ref("t_correlaciones")` y la `r ref("disp_playlists_spotify")`). En la regresión lineal simple (con logaritmos), un aumento de 1% en las playlists se asocia con un aumento de alrededor de `r fmt(b1, 2)` % en las reproducciones, y el modelo explica el `r fmt(r2 * 100, 0)` % de la variabilidad (`r ref("t_regresion")`). El año de lanzamiento es la segunda relación más fuerte, y es negativa (Spearman −0,687): las canciones más recientes tienen, en general, menos reproducciones. Una explicación posible, que estos datos no permiten comprobar, es que tuvieron menos tiempo para acumularlas.
+2. **Atributos de audio y cantidad de artistas (primer objetivo).** Los atributos de audio casi no se relacionan con las reproducciones (correlaciones menores a 0,07 en valor absoluto; `r ref("t_correlaciones")`). La cantidad de artistas muestra una relación débil y negativa (−0,134 y −0,150).
+3. **Tonalidad y modo (segundo objetivo).** Están relacionados, pero la tonalidad no determina el modo. Por ejemplo, D es de modo mayor en el 80,6% de los casos, mientras que D# (20,0%) y E (23,8%) son mayormente de modo menor, frente al 53,9% de modo mayor del total de canciones con tonalidad. Incluso D tiene 19,4% de canciones en modo menor (`r ref("t_porcentajes")` y `r ref("barras_tonalidad_modo")`).
+4. **Modo y reproducciones (tercer objetivo).** El modo casi no diferencia las reproducciones. La mediana es algo mayor en modo mayor (300,8 contra 264,0 millones), pero las medias son casi iguales y las distribuciones se superponen casi por completo (`r ref("t_reproducciones_modo")` y `r ref("box_modo")`).
+5. **Canciones y artistas más escuchados (cuarto objetivo).** En la muestra (`r ref("t_top_canciones")`, `r ref("t_top_reproducciones")` y `r ref("t_top_moda")`), la canción con más reproducciones es *`r top_canciones$cancion[1]`* (`r top_canciones$artistas[1]`). El artista que aparece en más canciones (moda) es `r top_moda$artista[1]` y el que más reproducciones acumula es `r top_reproducciones$artista[1]`. Las cinco canciones más escuchadas son la cola derecha de la distribución de `reproducciones`: `r n_sobre_lim` de las 5 superan el límite superior del boxplot.
+6. **Forma de las distribuciones.** Las reproducciones y las playlists son muy asimétricas: pocas canciones concentran valores muy altos (`r ref("t_medidas")`, `r ref("hist_reproducciones")` y `r ref("box_reproducciones")`). Por eso se priorizaron la mediana y los cuartiles, y los valores extremos, que son datos reales de canciones muy exitosas, se conservaron.
+
+
+

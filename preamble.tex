@@ -1,0 +1,102 @@
+\usepackage{textpos} %Para text block
+\usepackage{geometry}
+\geometry{top=0.8in, bottom=1in, right = 1in, left = 1in}
+\usepackage{tocloft}  %Para que incorpore la tabla de contenidos
+\usepackage{amsmath,amssymb}
+\usepackage{makecell}
+\usepackage{multirow}
+\usepackage{sectsty}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{etoolbox}
+\usepackage{setspace}
+\usepackage[labelformat=empty,labelsep=none]{caption} %para no tener table 1
+
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}} %para poner puntos entre seccion y pagina
+
+\sectionfont{\centering}
+
+\titleformat{\section}          
+  {\color{blue}\rmfamily\large\bfseries}  
+  {\thesection -}               
+  {0.5em}                         
+  {}  
+
+% Fuerza interlineado simple en TODO el entorno de la tabla de contenidos
+\let\oldtableofcontents\tableofcontents
+\renewcommand{\tableofcontents}{%
+  \begingroup
+  \singlespacing
+  \oldtableofcontents
+  \endgroup
+}                         
+
+%Espacio entre section y subsection en el documento
+\titlespacing{\section}{2pt}{20pt}{8pt}
+\titlespacing{\subsection}{0pt}{12pt}{6pt}
+
+%Ajusta los espacios en las formulas matematicas
+\setlength\abovedisplayskip{-20pt}
+\setlength\belowdisplayskip{-20pt}
+\setlength\abovedisplayshortskip{0cm}
+\setlength\belowdisplayshortskip{-20pt}
+
+%Cambia el nombre del índice (por defecto "Contents") a indice
+\renewcommand\contentsname{Indice}
+
+%€spacio entre secciones y subs en el indice
+\setlength{\cftbeforesecskip}{4pt}
+\setlength{\cftbeforesubsecskip}{0pt}
+\setlength{\cftbeforesubsubsecskip}{0pt}
+
+%Yamaño de las letras del indice
+\renewcommand\cftsecfont{\large}
+\renewcommand\cftsubsecfont{\normalsize}
+\renewcommand\cftsubsubsecfont{\normalsize}
+
+\usepackage{fvextra}
+\DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+
+% ---------- PORTADA (página 1) ----------
+% Portada propia: título grande, subtítulo mediano, todo centrado verticalmente en la hoja.
+% Se define \subtitle acá para poder darle un tamaño distinto al del título
+% (pandoc solo lo define si no existe).
+\makeatletter
+\newcommand{\subtitle}[1]{\def\@subtitle{#1}}
+\def\@subtitle{}
+\renewcommand{\maketitle}{%
+  \begingroup
+  \thispagestyle{plain}%
+  \centering
+  \vspace*{\stretch{1}}%
+  {\fontsize{30}{37}\selectfont\bfseries \@title \par}%
+  \vspace{1.8em}%
+  {\fontsize{19}{24}\selectfont \@subtitle \par}%
+  \vspace{3.5em}%
+  {\Large \@author \par}%
+  \vspace{1.5em}%
+  {\large \@date \par}%
+  \vspace*{\stretch{1.2}}%
+  \endgroup
+  \clearpage
+}
+\makeatother
+
+% Agrega los profesores debajo del nombre del autor
+\makeatletter
+\AtBeginDocument{%
+  \appto\@author{\\[0.8em] {\large Profesores: Rubén Baquel y Carlos Jara}}%
+}
+\makeatother
+
+% El índice queda solo en la página 2, centrado verticalmente, y el trabajo empieza en la 3.
+% Va dentro de \AtBeginDocument porque tocloft redefine \tableofcontents al iniciar el documento.
+\AtBeginDocument{%
+  \let\tocoriginal\tableofcontents
+  \renewcommand{\tableofcontents}{%
+    \vspace*{\stretch{1}}%
+    \tocoriginal
+    \vspace*{\stretch{1}}%
+    \clearpage
+  }%
+}
